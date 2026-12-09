@@ -6,13 +6,12 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {BuildToken} from "./BuildToken.sol";
 import {IMilestoneOracle} from "./IMilestoneOracle.sol";
 
-/// @dev Assumes a standard stablecoin: no fee-on-transfer and no rebasing.
 contract Escrow {
     using SafeERC20 for IERC20Metadata;
 
     enum MilestoneStatus {
         PENDING,
-        RELEASED
+        COLLECTED
     }
 
     struct Milestone {
@@ -29,10 +28,6 @@ contract Escrow {
         uint256 fundingDeadline;
         // Amount in stable funded so far
         uint256 totalFunded;
-        // Amount in stable released from completing milestones
-        uint256 totalReleased;
-        // Amount in stable already collected by the owner
-        uint256 totalCollected;
         Milestone[] milestones;
     }
 
@@ -44,15 +39,14 @@ contract Escrow {
 
     IERC20Metadata public immutable stable;
     BuildToken public immutable buildToken;
-
     IMilestoneOracle public immutable oracle;
+
     uint256 internal _nextProjectId;
 
     event ProjectCreated(address owner, uint256 projectId);
     event Invested(uint256 projectId, address investor, uint256 amount);
     event Refunded(uint256 projectId, address investor, uint256 amount);
-    event MilestoneReleased(uint256 projectId, uint256 milestoneId);
-    event Collected(uint256 projectId, uint256 amount);
+    event MilestoneCollected(uint256 projectId, uint256 milestoneId);
 
     error InvalidParam();
     error Unauthorized();
@@ -158,47 +152,40 @@ contract Escrow {
         emit Refunded(projectId, msg.sender, amount);
     }
 
-    /// @notice Releases a milestone to be collected. Callable by anyone once the oracle approved it.
-    /// @param projectId The project ID where the milestone belongs
-    /// @param milestoneId The milestone position index
-    function releaseMilestone(uint256 projectId, uint256 milestoneId) external {
-        Project storage project = projects[projectId];
-
-        if (project.totalFunded != project.fundingGoal)
-            revert FundingNotSuccessful();
-
-        Milestone storage milestone = project.milestones[milestoneId];
-
-        if (milestone.status != MilestoneStatus.PENDING)
-            revert MilestoneNotPending();
-
-        if (!oracle.isApproved(projectId, milestoneId))
-            revert MilestoneNotApproved();
-
-        milestone.status = MilestoneStatus.RELEASED;
-        project.totalReleased += milestone.allocatedAmount;
-
-        emit MilestoneReleased(projectId, milestoneId);
-    }
-
-    /// @notice Sends the project owner everything released and not yet collected.
+    /// @notice Sends the project owner the amount of the given milestones, once approved by the oracle.
     /// @param projectId The project to collect from
-    function collect(uint256 projectId) external {
+    /// @param milestoneIds The milestone position indexes to collect
+    function collect(uint256 projectId, uint256[] calldata milestoneIds) external {
         Project storage project = projects[projectId];
 
         if (msg.sender != project.owner)
             revert Unauthorized();
 
-        uint256 amount = project.totalReleased - project.totalCollected;
+        if (project.totalFunded != project.fundingGoal)
+            revert FundingNotSuccessful();
+
+        uint256 amount;
+
+        for (uint256 i; i < milestoneIds.length; i++) {
+            uint256 milestoneId = milestoneIds[i];
+            Milestone storage milestone = project.milestones[milestoneId];
+
+            if (milestone.status != MilestoneStatus.PENDING)
+                revert MilestoneNotPending();
+
+            if (!oracle.isApproved(projectId, milestoneId))
+                revert MilestoneNotApproved();
+
+            milestone.status = MilestoneStatus.COLLECTED;
+            amount += milestone.allocatedAmount;
+
+            emit MilestoneCollected(projectId, milestoneId);
+        }
 
         if (amount == 0)
             revert NothingToCollect();
 
-        project.totalCollected = project.totalReleased;
-
         stable.safeTransfer(msg.sender, amount);
-
-        emit Collected(projectId, amount);
     }
 
     function _validateMilestones(uint256 fundingGoal, uint256[] calldata amounts) private pure {

@@ -137,46 +137,53 @@ contract EscrowTest is Test {
         oracle.approveMilestone(id, milestoneId, bytes32(0));
     }
 
-    function testFuzzReleaseAndCollect(uint256 first, address releaser) public {
+    function _ids(uint256 a) internal pure returns (uint256[] memory ids) {
+        ids = new uint256[](1);
+        ids[0] = a;
+    }
+
+    function testFuzzCollectApprovedMilestones(uint256 first) public {
         first = bound(first, 1, GOAL - 1);
         id = _create(GOAL, first, GOAL - first);
         _invest(GOAL);
 
         _approve(0);
-        vm.prank(releaser);
-        escrow.releaseMilestone(id, 0);
-
         vm.startPrank(company);
-        escrow.collect(id);
+        escrow.collect(id, _ids(0));
         assertEq(stable.balanceOf(company), first);
 
-        vm.expectRevert(Escrow.NothingToCollect.selector);
-        escrow.collect(id);
+        vm.expectRevert(Escrow.MilestoneNotPending.selector);
+        escrow.collect(id, _ids(0));
         vm.stopPrank();
 
         _approve(1);
-        escrow.releaseMilestone(id, 1);
         vm.prank(company);
-        escrow.collect(id);
+        escrow.collect(id, _ids(1));
 
         assertEq(stable.balanceOf(company), GOAL);
         assertEq(stable.balanceOf(address(escrow)), 0);
     }
 
-    function testReleaseGuards() public {
+    function testCollectGuards() public {
         _approve(0);
 
         vm.expectRevert(Escrow.FundingNotSuccessful.selector);
-        escrow.releaseMilestone(id, 0);
+        vm.prank(company);
+        escrow.collect(id, _ids(0));
 
         _invest(GOAL);
 
+        vm.startPrank(company);
         vm.expectRevert(Escrow.MilestoneNotApproved.selector);
-        escrow.releaseMilestone(id, 1);
+        escrow.collect(id, _ids(1));
 
-        escrow.releaseMilestone(id, 0);
+        vm.expectRevert(Escrow.NothingToCollect.selector);
+        escrow.collect(id, new uint256[](0));
+
+        // duplicate id: first one is collected, second one is no longer pending
         vm.expectRevert(Escrow.MilestoneNotPending.selector);
-        escrow.releaseMilestone(id, 0);
+        escrow.collect(id, new uint256[](2));
+        vm.stopPrank();
     }
 
     function testFuzzOnlyOwnerCollects(address caller) public {
@@ -184,7 +191,7 @@ contract EscrowTest is Test {
 
         vm.expectRevert(Escrow.Unauthorized.selector);
         vm.prank(caller);
-        escrow.collect(id);
+        escrow.collect(id, _ids(0));
     }
 
     function testFuzzOnlyEscrowMintsAndBurns(address caller) public {
