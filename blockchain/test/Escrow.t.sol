@@ -44,20 +44,6 @@ contract EscrowTest is Test {
         stable.approve(address(escrow), type(uint256).max);
     }
 
-    function _create(uint256 goal, uint256 a, uint256 b) internal returns (uint256) {
-        uint256[] memory amounts = new uint256[](2);
-        amounts[0] = a;
-        amounts[1] = b;
-
-        vm.prank(company);
-        return escrow.createProject(goal, deadline, amounts);
-    }
-
-    function _invest(uint256 amount) internal {
-        vm.prank(investor);
-        escrow.invest(id, amount);
-    }
-
     function testTokenMirrorsStableDecimals() public view {
         assertEq(token.decimals(), 6);
     }
@@ -132,16 +118,6 @@ contract EscrowTest is Test {
         escrow.refund(id);
     }
 
-    function _approve(uint256 milestoneId) internal {
-        vm.prank(approver);
-        oracle.approveMilestone(id, milestoneId, bytes32(0));
-    }
-
-    function _ids(uint256 a) internal pure returns (uint256[] memory ids) {
-        ids = new uint256[](1);
-        ids[0] = a;
-    }
-
     function testFuzzCollectApprovedMilestones(uint256 first) public {
         first = bound(first, 1, GOAL - 1);
         id = _create(GOAL, first, GOAL - first);
@@ -209,5 +185,29 @@ contract EscrowTest is Test {
 
         vm.expectRevert(Escrow.InvalidParam.selector);
         _create(goal, a, b);
+    }
+
+    function _create(uint256 goal, uint256 a, uint256 b) internal returns (uint256) {
+        uint256[] memory amounts = new uint256[](2);
+        amounts[0] = a;
+        amounts[1] = b;
+
+        vm.prank(company);
+        return escrow.createProject(goal, deadline, amounts);
+    }
+
+    function _invest(uint256 amount) internal {
+        vm.prank(investor);
+        escrow.invest(id, amount);
+    }
+
+    function _approve(uint256 milestoneId) internal {
+        vm.prank(approver);
+        oracle.approveMilestone(id, milestoneId, bytes32(0));
+    }
+
+    function _ids(uint256 a) internal pure returns (uint256[] memory ids) {
+        ids = new uint256[](1);
+        ids[0] = a;
     }
 }
