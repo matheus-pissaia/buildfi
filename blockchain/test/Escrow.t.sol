@@ -21,7 +21,7 @@ contract EscrowTest is Test {
     uint256 constant GOAL = 1_000e6;
 
     address approver = makeAddr("approver");
-    address company = makeAddr("company");
+    address contractor = makeAddr("contractor");
     address investor = makeAddr("investor");
 
     MockStable stable;
@@ -101,7 +101,7 @@ contract EscrowTest is Test {
     function testRefundRevertsIfTokensWereTransferred() public {
         _invest(100e6);
         vm.prank(investor);
-        token.transfer(company, 1);
+        token.transfer(contractor, 1);
         vm.warp(deadline + 1);
 
         vm.expectRevert();
@@ -124,19 +124,19 @@ contract EscrowTest is Test {
         _invest(GOAL);
 
         _approve(0);
-        vm.startPrank(company);
+        vm.startPrank(contractor);
         escrow.collect(id, _ids(0));
-        assertEq(stable.balanceOf(company), first);
+        assertEq(stable.balanceOf(contractor), first);
 
         vm.expectRevert(Escrow.MilestoneNotPending.selector);
         escrow.collect(id, _ids(0));
         vm.stopPrank();
 
         _approve(1);
-        vm.prank(company);
+        vm.prank(contractor);
         escrow.collect(id, _ids(1));
 
-        assertEq(stable.balanceOf(company), GOAL);
+        assertEq(stable.balanceOf(contractor), GOAL);
         assertEq(stable.balanceOf(address(escrow)), 0);
     }
 
@@ -144,12 +144,12 @@ contract EscrowTest is Test {
         _approve(0);
 
         vm.expectRevert(Escrow.FundingNotSuccessful.selector);
-        vm.prank(company);
+        vm.prank(contractor);
         escrow.collect(id, _ids(0));
 
         _invest(GOAL);
 
-        vm.startPrank(company);
+        vm.startPrank(contractor);
         vm.expectRevert(Escrow.MilestoneNotApproved.selector);
         escrow.collect(id, _ids(1));
 
@@ -163,7 +163,7 @@ contract EscrowTest is Test {
     }
 
     function testFuzzOnlyOwnerCollects(address caller) public {
-        vm.assume(caller != company);
+        vm.assume(caller != contractor);
 
         vm.expectRevert(Escrow.Unauthorized.selector);
         vm.prank(caller);
@@ -192,7 +192,7 @@ contract EscrowTest is Test {
         amounts[0] = a;
         amounts[1] = b;
 
-        vm.prank(company);
+        vm.prank(contractor);
         return escrow.createProject(goal, deadline, amounts);
     }
 
