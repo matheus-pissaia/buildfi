@@ -3,6 +3,7 @@ pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {MilestoneOracle} from "../contracts/MilestoneOracle.sol";
 import {Escrow} from "../contracts/Escrow.sol";
 import {BuildToken} from "../contracts/BuildToken.sol";
 
@@ -19,11 +20,12 @@ contract MockStable is ERC20("Mock Stable", "MOCK") {
 contract EscrowTest is Test {
     uint256 constant GOAL = 1_000e6;
 
-    address oracle = makeAddr("oracle");
+    address approver = makeAddr("approver");
     address company = makeAddr("company");
     address investor = makeAddr("investor");
 
     MockStable stable;
+    MilestoneOracle oracle;
     Escrow escrow;
     BuildToken token;
     uint256 deadline;
@@ -31,6 +33,7 @@ contract EscrowTest is Test {
 
     function setUp() public {
         stable = new MockStable();
+        oracle = new MilestoneOracle(address(this), approver);
         escrow = new Escrow(oracle, stable);
         token = escrow.buildToken();
         deadline = block.timestamp + 30 days;
@@ -129,12 +132,18 @@ contract EscrowTest is Test {
         escrow.refund(id);
     }
 
-    function testFuzzReleaseAndCollect(uint256 first) public {
+    function _approve(uint256 milestoneId) internal {
+        vm.prank(approver);
+        oracle.approveMilestone(id, milestoneId, bytes32(0));
+    }
+
+    function testFuzzReleaseAndCollect(uint256 first, address releaser) public {
         first = bound(first, 1, GOAL - 1);
         id = _create(GOAL, first, GOAL - first);
         _invest(GOAL);
 
-        vm.prank(oracle);
+        _approve(0);
+        vm.prank(releaser);
         escrow.releaseMilestone(id, 0);
 
         vm.startPrank(company);
@@ -145,7 +154,7 @@ contract EscrowTest is Test {
         escrow.collect(id);
         vm.stopPrank();
 
-        vm.prank(oracle);
+        _approve(1);
         escrow.releaseMilestone(id, 1);
         vm.prank(company);
         escrow.collect(id);
@@ -155,20 +164,19 @@ contract EscrowTest is Test {
     }
 
     function testReleaseGuards() public {
+        _approve(0);
+
         vm.expectRevert(Escrow.FundingNotSuccessful.selector);
-        vm.prank(oracle);
         escrow.releaseMilestone(id, 0);
 
         _invest(GOAL);
 
-        vm.expectRevert(Escrow.Unauthorized.selector);
-        escrow.releaseMilestone(id, 0);
+        vm.expectRevert(Escrow.MilestoneNotApproved.selector);
+        escrow.releaseMilestone(id, 1);
 
-        vm.startPrank(oracle);
         escrow.releaseMilestone(id, 0);
-        vm.expectRevert(Escrow.MilestoneNotInProgress.selector);
+        vm.expectRevert(Escrow.MilestoneNotPending.selector);
         escrow.releaseMilestone(id, 0);
-        vm.stopPrank();
     }
 
     function testFuzzOnlyOwnerCollects(address caller) public {

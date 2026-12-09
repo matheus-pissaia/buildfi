@@ -4,13 +4,14 @@ pragma solidity ^0.8.30;
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {BuildToken} from "./BuildToken.sol";
+import {IMilestoneOracle} from "./IMilestoneOracle.sol";
 
 /// @dev Assumes a standard stablecoin: no fee-on-transfer and no rebasing.
 contract Escrow {
     using SafeERC20 for IERC20Metadata;
 
     enum MilestoneStatus {
-        IN_PROGRESS,
+        PENDING,
         RELEASED
     }
 
@@ -44,7 +45,7 @@ contract Escrow {
     IERC20Metadata public immutable stable;
     BuildToken public immutable buildToken;
 
-    address internal immutable _validatorOracle;
+    IMilestoneOracle public immutable oracle;
     uint256 internal _nextProjectId;
 
     event ProjectCreated(address owner, uint256 projectId);
@@ -60,12 +61,13 @@ contract Escrow {
     error FundingGoalReached();
     error FundingNotSuccessful();
     error FundingNotFailed();
-    error MilestoneNotInProgress();
+    error MilestoneNotPending();
+    error MilestoneNotApproved();
     error NothingToRefund();
     error NothingToCollect();
 
-    constructor(address validatorOracle, IERC20Metadata _stable) {
-        _validatorOracle = validatorOracle;
+    constructor(IMilestoneOracle _oracle, IERC20Metadata _stable) {
+        oracle = _oracle;
         stable = _stable;
         buildToken = new BuildToken(_stable.decimals());
     }
@@ -94,7 +96,7 @@ contract Escrow {
         for (uint256 i; i < _milestonesAmounts.length; i++) {
             project.milestones.push(Milestone({
                 allocatedAmount: _milestonesAmounts[i],
-                status: MilestoneStatus.IN_PROGRESS
+                status: MilestoneStatus.PENDING
             }));
         }
 
@@ -156,13 +158,10 @@ contract Escrow {
         emit Refunded(projectId, msg.sender, amount);
     }
 
-    /// @notice Releases a milestone to be collected.
+    /// @notice Releases a milestone to be collected. Callable by anyone once the oracle approved it.
     /// @param projectId The project ID where the milestone belongs
     /// @param milestoneId The milestone position index
     function releaseMilestone(uint256 projectId, uint256 milestoneId) external {
-        if (msg.sender != _validatorOracle)
-            revert Unauthorized();
-
         Project storage project = projects[projectId];
 
         if (project.totalFunded != project.fundingGoal)
@@ -170,8 +169,11 @@ contract Escrow {
 
         Milestone storage milestone = project.milestones[milestoneId];
 
-        if (milestone.status != MilestoneStatus.IN_PROGRESS)
-            revert MilestoneNotInProgress();
+        if (milestone.status != MilestoneStatus.PENDING)
+            revert MilestoneNotPending();
+
+        if (!oracle.isApproved(projectId, milestoneId))
+            revert MilestoneNotApproved();
 
         milestone.status = MilestoneStatus.RELEASED;
         project.totalReleased += milestone.allocatedAmount;
